@@ -6,7 +6,7 @@ Courier is a webhook delivery service (FastAPI + async SQLAlchemy + Postgres) ai
 
 ## Commands
 
-The dev machine is Windows/PowerShell; `RUNNING.md` has the full Windows walkthrough.
+The dev machine is Windows/PowerShell; `README.md` has the full setup walkthrough.
 
 ```powershell
 pip install -e ".[dev]"

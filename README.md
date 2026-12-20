@@ -15,18 +15,115 @@ A reliable webhook delivery service in Python: at-least-once delivery with retri
 | Same key, different body | `422`, code `idempotency_key_reused` |
 | 20 identical requests at once | One event, one set of deliveries |
 
-## Quick start
+`GET /healthz` reports that the process is up. It does not touch the database.
 
-Step-by-step setup on Windows, including tests, is in [RUNNING.md](RUNNING.md).
+## Requirements
+
+- Python 3.12 or newer
+- Git
+- Docker with Compose, for Postgres
+
+## Get the code
+
+```bash
+git clone https://github.com/tiwariji-mukund/courier-webhooks.git courier
+cd courier
+```
+
+## Run it
+
+### Option A: everything in Docker (quickest)
 
 ```bash
 docker compose up --build
+```
+
+This starts Postgres, runs the migration and serves the API on port 8080. Stop it with `Ctrl+C`. Add `-d` to run it in the background, and use `docker compose down` to stop it.
+
+### Option B: the API on your machine, Postgres in Docker (best for coding)
+
+Create and activate a virtual environment:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate         # on Windows: .venv\Scripts\activate
+```
+
+Your prompt now starts with `(.venv)`. Activate it in every new terminal before running the commands below, and run `deactivate` to leave it. If `python` isn't found, try `python3`.
+
+Install the project, then copy `.env.example` to `.env`. That file holds the database address the app and Alembic read.
+
+```bash
+pip install -e ".[dev]"
+```
+
+Start Postgres, create the tables and start the API:
+
+```bash
+docker compose up -d postgres     # Postgres only, in the background
+alembic upgrade head              # create the tables
+uvicorn courier.main:app --reload --port 8080
+```
+
+`--reload` restarts the server whenever you save a file.
+
+If port 5432 is already taken by a local Postgres, stop that service, or change the left side of `"5432:5432"` in `docker-compose.yml` to `"5433:5432"` and use port 5433 in `.env`.
+
+## Try the publish endpoint
+
+Open http://localhost:8080/docs for the interactive API page, or send a request:
+
+```bash
 curl -i -X POST localhost:8080/v1/events \
   -H 'Idempotency-Key: order-42' -H 'Content-Type: application/json' \
   -d '{"event_type": "invoice.paid", "payload": {"invoice_id": "inv_1"}}'
 ```
 
-Send the same `curl` again and the id stays the same.
+You get status 202 and an event id. Send the same request again: the id stays the same, and the response has the header `Idempotent-Replayed: true`. Change the payload but keep the key, and you get 422.
+
+The response shows `deliveries: 0` until a subscription matches the event type. There is no subscriptions endpoint yet, so add a row to the `subscriptions` table by hand.
+
+## Run the tests
+
+The tests run against a real Postgres, because the guarantees live in its constraints. They use their own database, `courier_test`, and empty its tables before each test, so they never touch your data.
+
+With Postgres running, create the test database once (it fails harmlessly if it already exists):
+
+```bash
+docker compose exec postgres createdb -U courier courier_test
+```
+
+Then, with the virtual environment active, run the tests:
+
+```bash
+pytest
+```
+
+All 7 tests should pass. `tests/conftest.py` points the suite at `courier_test` and migrates it to the latest version. If `COURIER_DATABASE_URL` is set in your shell, the tests use that database instead and empty its tables, so unset it first unless it points at a test database.
+
+To run one test, include the `[selector]` suffix in its id:
+
+```bash
+pytest "tests/test_publish.py::test_same_key_twice_returns_the_same_event[selector]"
+```
+
+## Look at the database
+
+```bash
+docker compose exec postgres psql -U courier -d courier
+```
+
+Inside, try `\dt` to list the tables, `\d deliveries` to see a table's columns and indexes, and `select * from events;`. Type `\q` to leave.
+
+## Other useful commands
+
+| Task | Command |
+| --- | --- |
+| Check the models match the migrations | `alembic check` |
+| Undo the migration | `alembic downgrade base` |
+| Stop Postgres | `docker compose down` |
+| Wipe the database and start fresh | `docker compose down -v` |
+| Leave the virtual environment | `deactivate` |
 
 ## Data model
 
@@ -38,19 +135,6 @@ Send the same `curl` again and the id stays the same.
 | `delivery_attempts` | Every HTTP try: status code or error, duration |
 
 Constraints in the database, not the service, keep one event per key and one delivery per event per subscription. Partial indexes serve the worker's `SKIP LOCKED` claim query. See `src/courier/models.py` and `migrations/versions/0001_initial_schema.py`.
-
-## Development
-
-```bash
-python -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'
-cp .env.example .env
-alembic upgrade head
-alembic check            # models and migrations agree
-COURIER_DATABASE_URL=postgresql+psycopg://courier:courier@localhost:5432/courier_test pytest
-```
-
-Tests run against a real Postgres, because the guarantees live in its constraints.
 
 ## Layout
 
