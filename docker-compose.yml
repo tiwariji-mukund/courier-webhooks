@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: courier
+      POSTGRES_PASSWORD: courier
+      POSTGRES_DB: courier
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U courier"]
+      interval: 2s
+      retries: 15
+
+  api:
+    build: .
+    environment:
+      COURIER_DATABASE_URL: postgresql+psycopg://courier:courier@postgres:5432/courier
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Migrate, then serve. Fine for one replica; run migrations as a separate
+    # job once there are several.
+    command: sh -c "alembic upgrade head && uvicorn courier.main:app --host 0.0.0.0 --port 8080"
+
+volumes:
+  pgdata:
